@@ -9,8 +9,8 @@ class HawrinProtocolStruct(ctypes.LittleEndianStructure):
         ("magic_0", ctypes.c_uint8),          # Byte 0: 推定 0x83
         ("magic_1", ctypes.c_uint8),          # Byte 1: 推定 0x06
         
-        # Byte 2: bit 2 為電源 TOGGLE，其餘 7 bits 未知
-        ("unknown_b2_low", ctypes.c_uint8, 2),  # bit 0~1 (風速相關/未知)
+        # Byte 2: bit 0~1 為基礎風速，bit 2 為電源 TOGGLE，其餘 5 bits 未知
+        ("fan_speed_base", ctypes.c_uint8, 2),  # bit 0~1 (基礎風速：0:自動, 1:強, 2:弱, 3:微/靜)
         ("power_toggle", ctypes.c_uint8, 1),    # bit 2 (電源 TOGGLE)
         ("unknown_b2_high", ctypes.c_uint8, 5), # bit 3~7 (未知)
         
@@ -34,7 +34,10 @@ class HawrinProtocolStruct(ctypes.LittleEndianStructure):
         ("checksum1", ctypes.c_uint8),        # Byte 13: Checksum 1
         
         # 區塊 C (7 Bytes)
-        ("unknown_b14", ctypes.c_uint8),      # Byte 14: 未知 (常見為 0x00 或 0x04)
+        # Byte 14: 核心功能/狀態控制 (bit 2 為靜音旗標)
+        ("unknown_b14_low", ctypes.c_uint8, 2),  # bit 0~1 (未知)
+        ("silent_mode", ctypes.c_uint8, 1),      # bit 2 (靜音風速輔助旗標：1:靜音, 0:微風/其他)
+        ("unknown_b14_high", ctypes.c_uint8, 5), # bit 3~7 (未知)
         ("unknown_b15", ctypes.c_uint8),      # Byte 15: 未知 (常見為 0x01, 0x02, 0x11)
         ("unknown_b16", ctypes.c_uint8),      # Byte 16: 未知 (常見為 0x00)
         ("unknown_b17", ctypes.c_uint8),      # Byte 17: 未知 (常見為 0x00)
@@ -50,13 +53,14 @@ class HawrinUnion(ctypes.Union):
         ("bytes", ctypes.c_uint8 * 21)
     ]
 
-def generate_hawrin_hex(temp=26, power_toggle=0, hour=22, minute=29, unknown_defaults=None):
+def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minute=29, unknown_defaults=None):
     """
     設定遙控器狀態並自動產出帶有雙 Checksum 的 HEX 字串（格式：A | B | C）。
     
     參數:
       temp (int): 目標溫度 (16~30)
       power_toggle (int): 電源切換旗標 (0 或 1)
+      fan_speed (str): 風速 ('auto', 'high', 'low', 'micro', 'quiet')
       hour (int): 小時 (0~23)
       minute (int): 分鐘 (0~59)
       unknown_defaults (dict): 用於自訂覆寫的未知欄位預設值，例如 {'unknown_b15': 0x11}
@@ -67,7 +71,7 @@ def generate_hawrin_hex(temp=26, power_toggle=0, hour=22, minute=29, unknown_def
     u.fields.magic_0 = 0x83
     u.fields.magic_1 = 0x06
     
-    u.fields.unknown_b2_low = 0
+    u.fields.fan_speed_base = 0
     u.fields.unknown_b2_high = 0
     
     u.fields.temp_low = 2
@@ -81,7 +85,9 @@ def generate_hawrin_hex(temp=26, power_toggle=0, hour=22, minute=29, unknown_def
     for i in range(5):
         u.fields.unknown_bytes_b[i] = 0
         
-    u.fields.unknown_b14 = 0
+    u.fields.unknown_b14_low = 0
+    u.fields.silent_mode = 0
+    u.fields.unknown_b14_high = 0
     u.fields.unknown_b15 = 0x01
     u.fields.unknown_b16 = 0
     u.fields.unknown_b17 = 0
@@ -90,6 +96,26 @@ def generate_hawrin_hex(temp=26, power_toggle=0, hour=22, minute=29, unknown_def
     
     # 2. 填入傳入的已知高階狀態
     u.fields.power_toggle = power_toggle
+    
+    # 處理風速
+    fan_speed = fan_speed.lower() if isinstance(fan_speed, str) else "auto"
+    if fan_speed == "auto":
+        u.fields.fan_speed_base = 0
+        u.fields.silent_mode = 0
+    elif fan_speed == "high":
+        u.fields.fan_speed_base = 1
+        u.fields.silent_mode = 0
+    elif fan_speed == "low":
+        u.fields.fan_speed_base = 2
+        u.fields.silent_mode = 0
+    elif fan_speed == "micro":
+        u.fields.fan_speed_base = 3
+        u.fields.silent_mode = 0
+    elif fan_speed == "quiet":
+        u.fields.fan_speed_base = 3
+        u.fields.silent_mode = 1
+    else:
+        raise ValueError("風速必須為 'auto', 'high', 'low', 'micro' 或 'quiet'")
     
     if 16 <= temp <= 30:
         u.fields.temp_high = temp - 16
@@ -109,8 +135,17 @@ def generate_hawrin_hex(temp=26, power_toggle=0, hour=22, minute=29, unknown_def
     # 3. 填入自訂的未知欄位
     if unknown_defaults:
         for k, v in unknown_defaults.items():
-            if hasattr(u.fields, k):
-                setattr(u.fields, k, v)
+            # 相容性映射：將舊的未知欄位名稱映射到新的欄位名稱
+            mapped_k = k
+            if k == "unknown_b2_low":
+                mapped_k = "fan_speed_base"
+            elif k == "unknown_b14" or k == "silent_fan_flag":
+                # 因為 Byte 14 被細分為 bit-field，若以整個位元組傳入，直接寫入底層 bytes 陣列
+                u.bytes[14] = v
+                continue
+                
+            if hasattr(u.fields, mapped_k):
+                setattr(u.fields, mapped_k, v)
                 
     # 4. 計算與填入雙 Checksum
     # Checksum 1: Byte 0 ~ 12 進行 XOR，最後再 XOR 0x85
@@ -360,16 +395,28 @@ if __name__ == "__main__":
         print("  結果: [FAIL] 不吻合")
     
     print("\n" + "=" * 60)
+    print("驗證新增的高階風速設定參數:")
+    for speed in ["auto", "high", "low", "micro", "quiet"]:
+        hex_out = generate_hawrin_hex(
+            temp=26,
+            power_toggle=0,
+            fan_speed=speed,
+            hour=22,
+            minute=37
+        )
+        print(f"  風速 {speed:6s} 產出 HEX: {hex_out}")
+
+    print("\n" + "=" * 60)
     print("將產出 HEX 轉換為塗鴉代碼測試:")
     tuya_base64_code = raw_timings_to_tuya_base64(hex_to_raw_with_gaps(generated_hex_1))
     print("塗鴉代碼:", tuya_base64_code)
 
     # 請貼上帶有 | 分隔的正確 Hex 紀錄
-input_hex = "83 06 04 00 00 00 | 88 0B 00 00 00 00 00 26 | 00 01 00 00 08 00 09"
-correct_hex = fix_hawrin_checksums(input_hex)
-print("修正後 HEX:", correct_hex)
-raw_timings = hex_to_raw_with_gaps(correct_hex)
-tuya_base64_code = raw_timings_to_tuya_base64(raw_timings)
+    input_hex = "83 06 04 00 00 00 | 88 0B 00 00 00 00 00 26 | 00 01 00 00 08 00 09"
+    correct_hex = fix_hawrin_checksums(input_hex)
+    print("修正後 HEX:", correct_hex)
+    raw_timings = hex_to_raw_with_gaps(correct_hex)
+    tuya_base64_code = raw_timings_to_tuya_base64(raw_timings)
 
-print("產出的驅動代碼：")
-print(tuya_base64_code)
+    print("產出的驅動代碼：")
+    print(tuya_base64_code)

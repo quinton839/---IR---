@@ -88,13 +88,13 @@ def decode_hawrin_unified(input_csv, output_log, output_format="HEX"):
 # ================= 執行設定區 =================
 # 你可以自由選擇你想產出的格式與 LOG 檔名
 
-decode_hawrin_unified("紅外線遙控器紀錄 - 工作表2.csv", "hawrin_hex.log", "HEX")
-decode_hawrin_unified("紅外線遙控器紀錄 - 工作表2.csv", "hawrin_bit.log", "BIT")
+decode_hawrin_unified("ref/紅外線遙控器紀錄 - 工作表2.csv", "hawrin_hex.log", "HEX")
+decode_hawrin_unified("ref/紅外線遙控器紀錄 - 工作表2.csv", "hawrin_bit.log", "BIT")
 # ================= 執行設定區 =================
 # 你可以自由選擇你想產出的格式與 LOG 檔名
 
-decode_hawrin_unified("IR 學習紀錄.txt", "hawrin_hex_temp.log", "HEX")
-decode_hawrin_unified("IR 學習紀錄.txt", "hawrin_bit_temp.log", "BIT")
+decode_hawrin_unified("ref/IR 學習紀錄.txt", "hawrin_hex_temp.log", "HEX")
+decode_hawrin_unified("ref/IR 學習紀錄.txt", "hawrin_bit_temp.log", "BIT")
 
-decode_hawrin_unified("開關紀錄.txt", "hawrin_hex_onoff.log", "HEX")
-decode_hawrin_unified("開關紀錄.txt", "hawrin_bit_onoff.log", "BIT")
+decode_hawrin_unified("ref/開關紀錄.txt", "hawrin_hex_onoff.log", "HEX")
+decode_hawrin_unified("ref/開關紀錄.txt", "hawrin_bit_onoff.log", "BIT")
