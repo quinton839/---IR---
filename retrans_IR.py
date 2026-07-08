@@ -211,11 +211,10 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", mode="cool", 
     c1 ^= 0x85
     u.fields.checksum1 = c1
     
-    # Checksum 2: Byte 14 ~ 19 進行加總，取 Modulo 256
+    # Checksum 2: Byte 14 ~ 19 進行 XOR
     c2 = 0
     for i in range(14, 20):
-        c2 += u.bytes[i]
-    c2 &= 0xFF
+        c2 ^= u.bytes[i]
     u.fields.checksum2 = c2
     
     # 5. 還原回帶有 | 的 HEX 格式
@@ -255,8 +254,10 @@ def fix_hawrin_checksums(hex_string_with_pipes):
     full_bytes[13] = calc_c1
 
     # 2. 修正 Checksum 2 (位於第 21 個 Byte，即索引 20)
-    # 公式：Byte 14 ~ Byte 19 進行加總，取 Modulo 256
-    calc_c2 = sum(full_bytes[14:20]) & 0xFF
+    # 公式：Byte 14 ~ Byte 19 進行 XOR
+    calc_c2 = 0
+    for b in full_bytes[14:20]:
+        calc_c2 ^= b
     full_bytes[20] = calc_c2
 
     # 3. 重新還原回帶有 | 的格式
