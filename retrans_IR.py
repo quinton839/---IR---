@@ -9,20 +9,20 @@ class HawrinProtocolStruct(ctypes.LittleEndianStructure):
         ("magic_0", ctypes.c_uint8),          # Byte 0: 推定 0x83
         ("magic_1", ctypes.c_uint8),          # Byte 1: 推定 0x06
         
-        # Byte 2: bit 0~1 為基礎風速，bit 2 為電源 TOGGLE，其餘 5 bits 未知
+        # Byte 2: 風速與電源控制
         ("fan_speed_base", ctypes.c_uint8, 2),  # bit 0~1 (基礎風速：0:自動, 1:強, 2:弱, 3:微/靜)
         ("power_toggle", ctypes.c_uint8, 1),    # bit 2 (電源 TOGGLE)
         ("unknown_b2_high", ctypes.c_uint8, 5), # bit 3~7 (未知)
         
-        # Byte 3: 溫度。高 4 位 = 目標溫度 - 16，低 4 位 = 2 (常見)
-        ("temp_low", ctypes.c_uint8, 4),      # bit 0~3 (常見為 2)
+        # Byte 3: 運作模式與目標溫度設定
+        ("operation_mode", ctypes.c_uint8, 4),  # bit 0~3 (運作模式：0:暖氣, 1:全自動, 2:冷氣, 3:除溼, 4:送風)
         ("temp_high", ctypes.c_uint8, 4),     # bit 4~7 (目標溫度 - 16)
         
-        ("unknown_b4", ctypes.c_uint8),       # Byte 4: 未知 (常見為 0)
-        ("unknown_b5", ctypes.c_uint8),       # Byte 5: 未知 (常見為 0)
+        ("unknown_b4", ctypes.c_uint8),       # Byte 4: 未知 (❓ 待驗證全自動旗標)
+        ("turbo_mode", ctypes.c_uint8),       # Byte 5: 強力運行控制 (開啟為 0x90，關閉為 0x00) (✅ 已驗證)
         
         # 區塊 B (8 Bytes)
-        # Byte 6: 低 5 位為小時 (24小時制)，高 3 位未知 (常見為 4)
+        # Byte 6: 低 5 位為小時 (24小時制)，高 3 位固定為 4 (即 0b100)
         ("hour", ctypes.c_uint8, 5),          # bit 0~4 (小時)
         ("unknown_b6", ctypes.c_uint8, 3),    # bit 5~7 (未知，常見為 4)
         
@@ -30,15 +30,19 @@ class HawrinProtocolStruct(ctypes.LittleEndianStructure):
         ("minute", ctypes.c_uint8, 6),        # bit 0~5 (分鐘)
         ("unknown_b7", ctypes.c_uint8, 2),    # bit 6~7 (未知)
         
-        ("unknown_bytes_b", ctypes.c_uint8 * 5),  # Byte 8 ~ 12: 未知 (常見全 0)
+        ("swing_trigger", ctypes.c_uint8),    # Byte 8: 擺風按鍵單次觸發旗標 (Swing V: 0x40, Swing H: 0x80) (✅ 已驗證)
+        ("unknown_bytes_b", ctypes.c_uint8 * 4),  # Byte 9 ~ 12: 未知 (常見全 0)
         ("checksum1", ctypes.c_uint8),        # Byte 13: Checksum 1
         
         # 區塊 C (7 Bytes)
-        # Byte 14: 核心功能/狀態控制 (bit 2 為靜音旗標)
+        # Byte 14: 核心功能/狀態控制
         ("unknown_b14_low", ctypes.c_uint8, 2),  # bit 0~1 (未知)
         ("silent_mode", ctypes.c_uint8, 1),      # bit 2 (靜音風速輔助旗標：1:靜音, 0:微風/其他)
-        ("unknown_b14_high", ctypes.c_uint8, 5), # bit 3~7 (未知)
-        ("unknown_b15", ctypes.c_uint8),      # Byte 15: 未知 (常見為 0x01, 0x02, 0x11)
+        ("unknown_b14_mid", ctypes.c_uint8, 2),  # bit 3~4 (未知)
+        ("eco_mode", ctypes.c_uint8, 1),         # bit 5 (節能運行旗標：1:開啟 0x20, 0:關閉) (✅ 已驗證)
+        ("unknown_b14_high", ctypes.c_uint8, 2), # bit 6~7 (未知)
+        
+        ("unknown_b15", ctypes.c_uint8),      # Byte 15: 未知 (❓ 待驗證暫存器/功能代碼)
         ("unknown_b16", ctypes.c_uint8),      # Byte 16: 未知 (常見為 0x00)
         ("unknown_b17", ctypes.c_uint8),      # Byte 17: 未知 (常見為 0x00)
         ("unknown_b18", ctypes.c_uint8),      # Byte 18: 未知 (常見為 0x08)
@@ -53,7 +57,7 @@ class HawrinUnion(ctypes.Union):
         ("bytes", ctypes.c_uint8 * 21)
     ]
 
-def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minute=29, unknown_defaults=None):
+def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", mode="cool", turbo=False, eco=False, swing=None, hour=22, minute=29, unknown_defaults=None):
     """
     設定遙控器狀態並自動產出帶有雙 Checksum 的 HEX 字串（格式：A | B | C）。
     
@@ -61,9 +65,13 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
       temp (int): 目標溫度 (16~30)
       power_toggle (int): 電源切換旗標 (0 或 1)
       fan_speed (str): 風速 ('auto', 'high', 'low', 'micro', 'quiet')
+      mode (str): 運作模式 ('heat', 'auto', 'cool', 'dry', 'fan')
+      turbo (bool): 是否開啟強力運行 (True/False)
+      eco (bool): 是否開啟節能運行 (True/False)
+      swing (str): 擺風單次觸發 ('swing_v' 即垂直擺風/韻律風, 'swing_h' 即水平擺風/左右風, 或 None)
       hour (int): 小時 (0~23)
       minute (int): 分鐘 (0~59)
-      unknown_defaults (dict): 用於自訂覆寫的未知欄位預設值，例如 {'unknown_b15': 0x11}
+      unknown_defaults (dict): 用於自訂覆寫的未知欄位預設值，例如 {'unknown_b15': 0x01}
     """
     u = HawrinUnion()
     
@@ -74,21 +82,26 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
     u.fields.fan_speed_base = 0
     u.fields.unknown_b2_high = 0
     
-    u.fields.temp_low = 2
+    # 預設模式為冷氣 (2)
+    u.fields.operation_mode = 2
     
     u.fields.unknown_b4 = 0
-    u.fields.unknown_b5 = 0
+    u.fields.turbo_mode = 0
     
     u.fields.unknown_b6 = 4  # 使高 3 位為 0b100 (4)
     u.fields.unknown_b7 = 0
     
-    for i in range(5):
+    u.fields.swing_trigger = 0
+    for i in range(4):
         u.fields.unknown_bytes_b[i] = 0
         
     u.fields.unknown_b14_low = 0
     u.fields.silent_mode = 0
+    u.fields.unknown_b14_mid = 0
+    u.fields.eco_mode = 0
     u.fields.unknown_b14_high = 0
-    u.fields.unknown_b15 = 0x01
+    
+    u.fields.unknown_b15 = 0x01 # 預設保留為常數 0x01 (未驗證)
     u.fields.unknown_b16 = 0
     u.fields.unknown_b17 = 0
     u.fields.unknown_b18 = 0x08
@@ -97,6 +110,22 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
     # 2. 填入傳入的已知高階狀態
     u.fields.power_toggle = power_toggle
     
+    # 處理運作模式 (已驗證 Byte 3 低 4 位)
+    mode = mode.lower() if isinstance(mode, str) else "cool"
+    if mode == "heat":
+        u.fields.operation_mode = 0
+    elif mode == "auto":
+        u.fields.operation_mode = 1
+    elif mode == "cool":
+        u.fields.operation_mode = 2
+    elif mode == "dry":
+        u.fields.operation_mode = 3
+        fan_speed = "auto" # 除溼模式通常強制鎖定自動風速
+    elif mode == "fan":
+        u.fields.operation_mode = 4
+    else:
+        raise ValueError("模式必須為 'heat', 'auto', 'cool', 'dry' 或 'fan'")
+        
     # 處理風速
     fan_speed = fan_speed.lower() if isinstance(fan_speed, str) else "auto"
     if fan_speed == "auto":
@@ -116,12 +145,35 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
         u.fields.silent_mode = 1
     else:
         raise ValueError("風速必須為 'auto', 'high', 'low', 'micro' 或 'quiet'")
-    
-    if 16 <= temp <= 30:
-        u.fields.temp_high = temp - 16
-    else:
-        raise ValueError("溫度必須介於 16 到 30 度之間")
         
+    # 處理強力運行 (Turbo)
+    if turbo:
+        u.fields.turbo_mode = 0x90
+        u.fields.temp_high = 0  # 協議中的最低溫 (16°C)
+        u.fields.fan_speed_base = 1 # 強風
+    else:
+        if 16 <= temp <= 30:
+            u.fields.temp_high = temp - 16
+        else:
+            raise ValueError("溫度必須介於 16 到 30 度之間")
+
+    # 處理節能運行 (ECO)
+    if eco:
+        u.fields.eco_mode = 1
+        # 如果是微風/靜音風速，ECO下維持微風 (3)
+        if u.fields.fan_speed_base == 3:
+            u.fields.fan_speed_base = 3
+            
+    # 處理擺風 (Swing) 單次觸發
+    if swing:
+        swing = swing.lower()
+        if swing == "swing_v" or swing == "vertical":
+            u.fields.swing_trigger = 0x40
+        elif swing == "swing_h" or swing == "horizontal":
+            u.fields.swing_trigger = 0x80
+        else:
+            raise ValueError("擺風參數必須為 'swing_v', 'swing_h' 或 None")
+
     if 0 <= hour <= 23:
         u.fields.hour = hour
     else:
@@ -132,7 +184,7 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
     else:
         raise ValueError("分鐘必須介於 0 到 59 之間")
         
-    # 3. 填入自訂的未知欄位
+    # 3. 填入自訂的未知與覆寫欄位
     if unknown_defaults:
         for k, v in unknown_defaults.items():
             # 相容性映射：將舊的未知欄位名稱映射到新的欄位名稱
@@ -140,9 +192,13 @@ def generate_hawrin_hex(temp=26, power_toggle=0, fan_speed="auto", hour=22, minu
             if k == "unknown_b2_low":
                 mapped_k = "fan_speed_base"
             elif k == "unknown_b14" or k == "silent_fan_flag":
-                # 因為 Byte 14 被細分為 bit-field，若以整個位元組傳入，直接寫入底層 bytes 陣列
+                # 直接寫入 Byte 14 實體數值
                 u.bytes[14] = v
                 continue
+            elif k == "temp_low":
+                mapped_k = "operation_mode"
+            elif k == "unknown_b5":
+                mapped_k = "turbo_mode"
                 
             if hasattr(u.fields, mapped_k):
                 setattr(u.fields, mapped_k, v)
