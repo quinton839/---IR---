@@ -16,8 +16,24 @@
 
 ### 檔案結構說明 (File Structure)
 
+```
+ac-ir/
+├── retrans_IR.py              核心編碼器
+├── trans_IR_Data.py           RAW → HEX/BIT 解碼
+├── scenario_tests.py          情境測試
+├── test_*.py                  單元測試
+├── ref/
+│   ├── 華菱冷氣/              原始 IR 學習紀錄與實驗筆記
+│   └── HERAN風扇/             風扇遙控器紀錄
+├── logs/                      分析日誌（hawrin_*.log、test_results.txt）
+├── docs/reverse-engineering/  逆向工程流程、假設、測試清單
+└── Node-RED/                  HA state → IR Base64 轉換
+```
+
+逆向工程完整流程見 [`docs/reverse-engineering/WORKFLOW.md`](docs/reverse-engineering/WORKFLOW.md)。
+
 * `retrans_IR.py`：核心模組。包含 `HawrinUnion` 協定結構、`generate_hawrin_hex` 狀態生成函數、`hex_to_raw_with_gaps` 脈衝還原函數，以及 `raw_timings_to_tuya_base64` 壓縮轉譯器。
-* `trans_IR_Data.py`：解碼輔助工具。可讀取錄製的 RAW 時脈 CSV 檔，根據長靜音門檻自動切換、對齊並並排輸出 HEX / BIT 二進位日誌檔（如 `hawrin_hex.log`）。
+* `trans_IR_Data.py`：解碼輔助工具。可讀取錄製的 RAW 時脈 CSV 檔，根據長靜音門檻自動切換、對齊並並排輸出 HEX / BIT 二進位日誌檔（輸出至 `logs/`）。
 
 ---
 
